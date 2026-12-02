@@ -344,22 +344,22 @@ async function startServer() {
     const bgVideoPath = path.join(storageDir, "background.mp4");
     const bgMusicPath = path.join(storageDir, "background_music.mp3");
 
-    // Clean up any zero-byte empty files first to prevent range satisfiable serving errors
-    for (const p of [bgVideoPath, bgMusicPath]) {
+    // Clean up any zero-byte or interrupted temp files first to prevent HTTP 416 range issues
+    for (const p of [bgVideoPath, bgMusicPath, `${bgVideoPath}.tmp`, `${bgMusicPath}.tmp`]) {
       try {
-        if (fs.existsSync(p) && fs.statSync(p).size === 0) {
+        if (fs.existsSync(p) && (p.endsWith(".tmp") || fs.statSync(p).size === 0)) {
           fs.unlinkSync(p);
-          console.log(`[Express Server] Deleted empty zero-byte file to prevent range errors: ${p}`);
+          console.log(`[Express Server] Cleared empty or incomplete asset file before re-downloading: ${p}`);
         }
       } catch (err: any) {
-        console.error(`[Express Server] Error deleting zero-byte file ${p}: ${err.message}`);
+        console.error(`[Express Server] Error clearing file ${p}: ${err.message}`);
       }
     }
 
     // 1. Check and download background.mp4 space loop if empty/missing
     if (isFileEmptyOrMissing(bgVideoPath)) {
-      console.log("[Express Server] background.mp4 is empty or missing. Auto-downloading high-quality cosmic space background loop...");
-      
+      console.log("[Express Server] background.mp4 is empty or missing. Auto-downloading cosmic space background loop...");
+
       const candidateUrls = [
         "https://vjs.zencdn.net/v/oceans.mp4",
         "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
@@ -368,21 +368,20 @@ async function startServer() {
       let downloadedSuccessfully = false;
 
       for (const videoUrl of candidateUrls) {
+        const tmpVideoPath = `${bgVideoPath}.tmp`;
         try {
           console.log(`[Express Server] Attempting to download background.mp4 from: ${videoUrl}`);
-          const response = await fetch(
-            videoUrl,
-            {
-              headers: {
-                "User-Agent":
-                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-              },
+          const response = await fetch(videoUrl, {
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             },
-          );
+          });
           if (response.ok) {
             const arrayBuffer = await response.arrayBuffer();
-            if (arrayBuffer && arrayBuffer.byteLength > 1000) { // ensure we actually got a real video and not a tiny placeholder/error text
-              await fsPromises.writeFile(bgVideoPath, Buffer.from(arrayBuffer));
+            if (arrayBuffer && arrayBuffer.byteLength > 1000) {
+              await fsPromises.writeFile(tmpVideoPath, Buffer.from(arrayBuffer));
+              await fsPromises.rename(tmpVideoPath, bgVideoPath);
               console.log(`[Express Server] Successfully downloaded and saved cosmic space background loop from ${videoUrl}!`);
               downloadedSuccessfully = true;
               break;
@@ -392,23 +391,19 @@ async function startServer() {
           }
         } catch (err: any) {
           console.error(`[Express Server] Error attempting to download from ${videoUrl}: ${err.message}`);
+          try { if (fs.existsSync(tmpVideoPath)) fs.unlinkSync(tmpVideoPath); } catch {}
         }
       }
 
       if (!downloadedSuccessfully) {
         console.error("[Express Server] All background.mp4 download candidates failed! Visual loop might lack ambient space motion until setup.");
-        try {
-          if (fs.existsSync(bgVideoPath) && fs.statSync(bgVideoPath).size === 0) {
-            fs.unlinkSync(bgVideoPath);
-          }
-        } catch {}
       }
     }
 
     // 2. Check and download background_music.mp3 space chill lofi track if empty/missing
     if (isFileEmptyOrMissing(bgMusicPath)) {
-      console.log("[Express Server] background_music.mp3 is empty or missing. Auto-downloading smooth ambient lofi music track...");
-      
+      console.log("[Express Server] background_music.mp3 is empty or missing. Auto-downloading ambient lofi music track...");
+
       const musicCandidates = [
         "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",
         "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3",
@@ -418,21 +413,20 @@ async function startServer() {
       let musicDownloaded = false;
 
       for (const musicUrl of musicCandidates) {
+        const tmpMusicPath = `${bgMusicPath}.tmp`;
         try {
           console.log(`[Express Server] Attempting to download background_music.mp3 from: ${musicUrl}`);
-          const response = await fetch(
-            musicUrl,
-            {
-              headers: {
-                "User-Agent":
-                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-              },
+          const response = await fetch(musicUrl, {
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             },
-          );
+          });
           if (response.ok) {
             const arrayBuffer = await response.arrayBuffer();
             if (arrayBuffer && arrayBuffer.byteLength > 1000) {
-              await fsPromises.writeFile(bgMusicPath, Buffer.from(arrayBuffer));
+              await fsPromises.writeFile(tmpMusicPath, Buffer.from(arrayBuffer));
+              await fsPromises.rename(tmpMusicPath, bgMusicPath);
               console.log(`[Express Server] Successfully downloaded and saved ambient lofi track from ${musicUrl}!`);
               musicDownloaded = true;
               break;
@@ -442,16 +436,12 @@ async function startServer() {
           }
         } catch (err: any) {
           console.error(`[Express Server] Error downloading background_music.mp3 from ${musicUrl}: ${err.message}`);
+          try { if (fs.existsSync(tmpMusicPath)) fs.unlinkSync(tmpMusicPath); } catch {}
         }
       }
 
       if (!musicDownloaded) {
         console.error("[Express Server] All background_music.mp3 download candidates failed!");
-        try {
-          if (fs.existsSync(bgMusicPath) && fs.statSync(bgMusicPath).size === 0) {
-            fs.unlinkSync(bgMusicPath);
-          }
-        } catch {}
       }
     }
   }
