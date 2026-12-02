@@ -171,16 +171,3 @@ If hosting on a VPS or cloud server, forward traffic from port 80/443 to interna
    sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
    ```
 
-<img width="1919" height="1079" alt="Screenshot_3" src="https://github.com/user-attachments/assets/ee5dba59-481c-45a7-8c6b-dab328afd2b2" />
-<img width="1919" height="1079" alt="Screenshot_9" src="https://github.com/user-attachments/assets/af78d0b1-16e1-4a77-8d2f-cf2828a87586" />
-<img width="1919" height="1079" alt="Screenshot_1" src="https://github.com/user-attachments/assets/16bfc997-29e4-435a-b64a-bcc45eb2d8fa" />
-<img width="1919" height="1079" alt="Screenshot_2" src="https://github.com/user-attachments/assets/a6e9dbb9-1ebe-403d-b4e9-a92ecb8da92e" />
-<img width="1919" height="1079" alt="Screenshot_10" src="https://github.com/user-attachments/assets/834575de-8a6f-4d38-91f7-6d154cb89ab9" />
-
-
-<img width="1918" height="1079" alt="Screenshot_8" src="https://github.com/user-attachments/assets/a25e1002-2f42-4e29-b99b-3268bc1eaee3" />
-<img width="1919" height="1079" alt="Screenshot_7" src="https://github.com/user-attachments/assets/405ad6be-6cd6-44fe-b69b-44c1218a69e7" />
-<img width="1916" height="1078" alt="Screenshot_6" src="https://github.com/user-attachments/assets/799385b6-5626-46b8-8d17-45bb9d9cb380" />
-<img width="1919" height="1079" alt="Screenshot_5" src="https://github.com/user-attachments/assets/73d52a20-86e0-409f-9617-c42d4d5957e0" />
-<img width="1919" height="1079" alt="Screenshot_4" src="https://github.com/user-attachments/assets/bf7891f4-ca2e-4a9c-9887-e9b40c32594b" />
-

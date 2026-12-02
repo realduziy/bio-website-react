@@ -100,9 +100,9 @@ export default function BlogPage({ activeTab, activeSlug, setActiveTab }: BlogPa
         .blog-rich-content p:last-child {
           margin-bottom: 0;
         }
-        .blog-rich-content h1,
-        .blog-rich-content h2,
-        .blog-rich-content h3,
+        .blog-rich-content h1, 
+        .blog-rich-content h2, 
+        .blog-rich-content h3, 
         .blog-rich-content h4 {
           font-family: system-ui, -apple-system, sans-serif;
           font-weight: 700;
@@ -115,8 +115,8 @@ export default function BlogPage({ activeTab, activeSlug, setActiveTab }: BlogPa
         .blog-rich-content h1 { font-size: 1.5rem; }
         .blog-rich-content h2 { font-size: 1.25rem; border-b: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 0.35rem; }
         .blog-rich-content h3 { font-size: 1.1rem; }
-
-        .blog-rich-content ul,
+        
+        .blog-rich-content ul, 
         .blog-rich-content ol {
           margin-bottom: 1.25rem;
           padding-left: 1.5rem;
@@ -136,7 +136,7 @@ export default function BlogPage({ activeTab, activeSlug, setActiveTab }: BlogPa
         .blog-rich-content li::marker {
           color: #22d3ee; /* cyan-400 */
         }
-
+        
         .blog-rich-content blockquote {
           border-left: 3px solid #22d3ee; /* cyan-400 */
           padding-left: 1.25rem;
@@ -148,7 +148,7 @@ export default function BlogPage({ activeTab, activeSlug, setActiveTab }: BlogPa
           padding-bottom: 0.5rem;
           border-radius: 0 4px 4px 0;
         }
-
+        
         .blog-rich-content code {
           background: rgba(255, 255, 255, 0.07);
           color: #22d3ee;
@@ -157,7 +157,7 @@ export default function BlogPage({ activeTab, activeSlug, setActiveTab }: BlogPa
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           font-size: 0.85em;
         }
-
+        
         .blog-rich-content pre {
           background: rgba(0, 0, 0, 0.3);
           border: 1px solid rgba(255, 255, 255, 0.08);
@@ -177,7 +177,7 @@ export default function BlogPage({ activeTab, activeSlug, setActiveTab }: BlogPa
           border-radius: 0;
           font-size: inherit;
         }
-
+        
         .blog-rich-content a {
           color: #22d3ee;
           text-decoration: underline;
@@ -190,7 +190,7 @@ export default function BlogPage({ activeTab, activeSlug, setActiveTab }: BlogPa
       `}</style>
 
       <div className="glass-panel w-full max-w-[620px] p-6 md:p-8 rounded-2xl flex flex-col gap-6 relative shadow-[0_25px_60px_rgba(34,211,238,0.12)] border-cyan-500/25">
-
+        
         {/* Header navigation bar */}
         <div className="flex items-center justify-between border-b border-white/10 pb-4">
           <div className="flex items-center gap-2">

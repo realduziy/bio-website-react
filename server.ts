@@ -49,10 +49,9 @@ async function startServer() {
   const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3000;
   writeDebugLog(`startServer() called. Configured PORT is ${PORT}`);
 
-  // Enable CORS
+  // Restrict CORS (same-origin requests work natively without exposing APIs to arbitrary third-party sites)
   app.use(cors({
-    origin: true,
-    credentials: true,
+    origin: false,
   }));
 
   // Enable Helmet for robust HTTP security headers while allowing preview iframe integrations
@@ -61,15 +60,94 @@ async function startServer() {
     crossOriginEmbedderPolicy: false,
   }));
 
-  // Define Rate Limiters (5 requests/minute for authentication endpoints, 100 requests/minute for visitor)
-  const authLimiter = rateLimit({
+  // Block any attempt to access sensitive files, dotfiles, source/config files, logs, or traversal paths
+  const BLOCKED_ROOT_FILES = new Set([
+    "/server.ts",
+    "/package.json",
+    "/package-lock.json",
+    "/bun.lock",
+    "/tsconfig.json",
+    "/vite.config.ts",
+    "/dockerfile",
+    "/docker-compose.yml",
+    "/nginx.conf",
+    "/readme.md",
+    "/metadata.json",
+    "/renovate.json",
+    "/server.cjs",
+    "/server.cjs.map",
+  ]);
+
+  app.use((req, res, next) => {
+    let decodedPath = req.path;
+    try {
+      decodedPath = decodeURIComponent(req.path);
+    } catch {
+      return res.status(404).end();
+    }
+
+    const lowerPath = decodedPath.toLowerCase();
+
+    // Block path traversal, null bytes, backslashes, and Vite /@fs/ arbitrary file reads
+    if (
+      lowerPath.includes("..") ||
+      lowerPath.includes("\0") ||
+      lowerPath.includes("\\") ||
+      lowerPath.startsWith("/@fs")
+    ) {
+      return res.status(404).end();
+    }
+
+    // Block dotfiles (e.g., /.env, /.env.example, /.git/config), except Vite's dev cache in non-production mode
+    const segments = lowerPath.split("/").filter(Boolean);
+    const isDevViteCache =
+      process.env.NODE_ENV !== "production" &&
+      lowerPath.startsWith("/node_modules/.vite/");
+    if (!isDevViteCache && segments.some((seg) => seg.startsWith("."))) {
+      return res.status(404).end();
+    }
+
+    // Block sensitive config/source/compiled server/sourcemap/log extensions (outside /api)
+    if (!lowerPath.startsWith("/api/")) {
+      if (
+        BLOCKED_ROOT_FILES.has(lowerPath) ||
+        lowerPath.endsWith(".cjs") ||
+        lowerPath.endsWith(".map") ||
+        lowerPath.endsWith(".log") ||
+        lowerPath.endsWith(".env") ||
+        lowerPath.endsWith(".lock") ||
+        lowerPath.endsWith(".yml") ||
+        lowerPath.endsWith(".yaml")
+      ) {
+        return res.status(404).end();
+      }
+    }
+
+    next();
+  });
+
+  // Define Rate Limiters:
+  // - authLimiter: max 5 failed auth attempts/minute across all admin endpoints (skips successful 2xx responses so valid admin workflows aren't blocked)
+  // - adminTrafficLimiter: max 60 total requests/minute on admin endpoints
+  // - visitorLimiter: 100 requests/minute for visitor hit endpoint
+  const authFailureLimiter = rateLimit({
     windowMs: 1 * 60 * 1000, // 1 minute
     max: 5,
-    message: { error: "Too many authentication requests. Please try again after 1 minute." },
+    message: { error: "Too many failed authentication attempts. Please try again after 1 minute." },
     standardHeaders: true,
     legacyHeaders: false,
-    skipSuccessfulRequests: false,
+    skipSuccessfulRequests: true,
   });
+
+  const adminTrafficLimiter = rateLimit({
+    windowMs: 1 * 60 * 1000, // 1 minute
+    max: 60,
+    message: { error: "Too many admin requests. Please slow down." },
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  const authLimiter: express.RequestHandler[] = [adminTrafficLimiter, authFailureLimiter];
 
   const visitorLimiter = rateLimit({
     windowMs: 1 * 60 * 1000, // 1 minute
@@ -95,8 +173,55 @@ async function startServer() {
     }
   }
 
+  // Strict allowlist for publicly servable media/image/manifest assets (blocks .json configs, .log files, etc.)
+  const ALLOWED_PUBLIC_ASSET_EXTS = new Set([
+    ".mp4",
+    ".webm",
+    ".mp3",
+    ".ogg",
+    ".wav",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".svg",
+    ".ico",
+    ".webmanifest",
+  ]);
+
+  app.use("/assets", (req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      return res.status(404).end();
+    }
+    const cleanRelPath = req.path.replace(/^\/+/, "");
+    // Disallow subdirectories, dotfiles, or non-allowlisted extensions (e.g. .json, .log)
+    if (!cleanRelPath || cleanRelPath.includes("/") || cleanRelPath.startsWith(".")) {
+      return res.status(404).end();
+    }
+    const ext = path.extname(cleanRelPath).toLowerCase();
+    if (!ALLOWED_PUBLIC_ASSET_EXTS.has(ext)) {
+      return res.status(404).end();
+    }
+    next();
+  });
+
   writeDebugLog(`Registering static path: /assets mapped to ${localAssetsPath}`);
-  app.use("/assets", express.static(localAssetsPath));
+  app.use(
+    "/assets",
+    express.static(localAssetsPath, {
+      dotfiles: "deny",
+      index: false,
+      acceptRanges: true,
+      maxAge: "7d",
+      setHeaders: (res, filePath) => {
+        const ext = path.extname(filePath).toLowerCase();
+        if (ext === ".mp4" || ext === ".webm" || ext === ".mp3" || ext === ".ogg" || ext === ".wav") {
+          res.setHeader("Cache-Control", "public, max-age=604800");
+        }
+      },
+    }),
+  );
 
   // Secure API Admin verification helper supporting both plaintext and SHA-256 hashes
   function verifyAdmin(username: unknown, password: unknown): boolean {
@@ -149,7 +274,7 @@ async function startServer() {
   }
 
   // Secure API Admin verification route
-  app.post("/api/admin/auth", authLimiter, (req, res) => {
+  app.post("/api/admin/auth", ...authLimiter, (req, res) => {
     let { username, password } = req.body;
     if (verifyAdmin(username, password)) {
       res.json({ authenticated: true });
@@ -234,7 +359,7 @@ async function startServer() {
     // 1. Check and download background.mp4 space loop if empty/missing
     if (isFileEmptyOrMissing(bgVideoPath)) {
       console.log("[Express Server] background.mp4 is empty or missing. Auto-downloading high-quality cosmic space background loop...");
-
+      
       const candidateUrls = [
         "https://vjs.zencdn.net/v/oceans.mp4",
         "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
@@ -283,7 +408,7 @@ async function startServer() {
     // 2. Check and download background_music.mp3 space chill lofi track if empty/missing
     if (isFileEmptyOrMissing(bgMusicPath)) {
       console.log("[Express Server] background_music.mp3 is empty or missing. Auto-downloading smooth ambient lofi music track...");
-
+      
       const musicCandidates = [
         "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",
         "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3",
@@ -485,9 +610,6 @@ async function startServer() {
     res.setHeader("Expires", "0");
     res.json({
       count: totalVisitorCount,
-      liveConnected: allTimeFingerprints.size,
-      resolvedPath: visitorFilePath,
-      cwd: process.cwd(),
     });
   });
 
@@ -524,9 +646,6 @@ async function startServer() {
 
     res.json({
       count: totalVisitorCount,
-      liveConnected: allTimeFingerprints.size,
-      resolvedPath: visitorFilePath,
-      cwd: process.cwd(),
     });
   });
 
@@ -544,11 +663,12 @@ async function startServer() {
     try {
       let updated = false;
 
-      // 1. Fetch from Last.fm if username is configured
-      if (cachedDiscordConfig.lastfmUsername) {
+      // 1. Fetch from Last.fm if username and LASTFM_API_KEY are configured
+      const lfmApiKey = (process.env.LASTFM_API_KEY || "").trim();
+      if (cachedDiscordConfig.lastfmUsername && lfmApiKey) {
         try {
           const lfmUser = cachedDiscordConfig.lastfmUsername;
-          const url = `https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(lfmUser)}&api_key=b25752206e578c2e1f69201a073f13dd&format=json&limit=20`;
+          const url = `https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${encodeURIComponent(lfmUser)}&api_key=${encodeURIComponent(lfmApiKey)}&format=json&limit=20`;
           const lfmRes = await fetch(url);
 
           if (lfmRes.ok) {
@@ -648,7 +768,7 @@ async function startServer() {
           }
 
           // Also fetch top tracks directly from Last.fm to populate topTracks if available
-          const topUrl = `https://ws.audioscrobbler.com/2.0/?method=user.gettoptracks&user=${encodeURIComponent(lfmUser)}&api_key=b25752206e578c2e1f69201a073f13dd&format=json&limit=20&period=7day`;
+          const topUrl = `https://ws.audioscrobbler.com/2.0/?method=user.gettoptracks&user=${encodeURIComponent(lfmUser)}&api_key=${encodeURIComponent(lfmApiKey)}&format=json&limit=20&period=7day`;
           const topRes = await fetch(topUrl);
           if (topRes.ok) {
             const topData: any = await topRes.json();
@@ -876,37 +996,37 @@ async function startServer() {
     return [];
   }
 
-  // Public: Get all posts
+  // Public: Get all published posts (never accepts credentials via URL query)
   app.get("/api/posts", async (req, res) => {
     try {
       const posts = await readPostsFromFile();
-      const showAll = req.query.all === "true";
-      const username = req.query.username;
-      const password = req.query.password;
-
-      let isAdmin = false;
-      if (showAll && username && password) {
-        isAdmin = verifyAdmin(username, password);
-      }
-
-      // Sort posts by newest first
       const sorted = [...posts].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-
-      if (isAdmin) {
-        res.json(sorted);
-      } else {
-        res.json(sorted.filter(p => p.isPublished));
-      }
+      res.json(sorted.filter(p => p.isPublished));
     } catch (err: any) {
       res.status(500).json({ error: "Failed to load posts" });
     }
   });
 
-  // Public: Get post by slug
+  // Admin: Get all posts including unpublished drafts via POST body
+  app.post("/api/admin/posts", ...authLimiter, async (req, res) => {
+    const { username, password } = req.body;
+    if (!verifyAdmin(username, password)) {
+      return res.status(401).json({ error: "Unauthorized access." });
+    }
+    try {
+      const posts = await readPostsFromFile();
+      const sorted = [...posts].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      res.json(sorted);
+    } catch (err: any) {
+      res.status(500).json({ error: "Failed to load posts" });
+    }
+  });
+
+  // Public: Get published post by slug
   app.get("/api/posts/:slug", async (req, res) => {
     try {
       const posts = await readPostsFromFile();
-      const post = posts.find(p => p.slug === req.params.slug);
+      const post = posts.find(p => p.slug === req.params.slug && p.isPublished);
       if (!post) {
         return res.status(404).json({ error: "Post not found" });
       }
@@ -917,7 +1037,7 @@ async function startServer() {
   });
 
   // Admin: Create new post
-  app.post("/api/posts", authLimiter, async (req, res) => {
+  app.post("/api/posts", ...authLimiter, async (req, res) => {
     const { username, password, title, summary, coverImageUrl, content, isPublished } = req.body;
 
     if (!verifyAdmin(username, password)) {
@@ -956,7 +1076,7 @@ async function startServer() {
   });
 
   // Admin: Update post
-  app.put("/api/posts/:id", authLimiter, async (req, res) => {
+  app.put("/api/posts/:id", ...authLimiter, async (req, res) => {
     const { username, password, title, summary, coverImageUrl, content, isPublished } = req.body;
     const { id } = req.params;
 
@@ -1006,7 +1126,7 @@ async function startServer() {
   });
 
   // Admin: Delete post
-  app.delete("/api/posts/:id", authLimiter, async (req, res) => {
+  app.delete("/api/posts/:id", ...authLimiter, async (req, res) => {
     const { username, password } = req.body;
     const { id } = req.params;
 
@@ -1031,33 +1151,58 @@ async function startServer() {
     }
   });
 
-  // Public endpoint to read the globally active Discord & Music configuration
+  // Public endpoint to read only public Discord ID (never expose client secret or private settings)
   app.get("/api/discord-config", (req, res) => {
     res.json({
       discordId: cachedDiscordConfig.discordId,
+    });
+  });
+
+  // Protected admin endpoint to fetch non-secret admin integration settings
+  app.post("/api/admin/discord-config", ...authLimiter, (req, res) => {
+    const { username, password } = req.body;
+    if (!verifyAdmin(username, password)) {
+      return res.status(401).json({ error: "Unauthorized access." });
+    }
+    res.json({
+      discordId: cachedDiscordConfig.discordId,
       discordClientId: cachedDiscordConfig.discordClientId,
-      discordClientSecret: cachedDiscordConfig.discordClientSecret,
+      hasDiscordClientSecret: Boolean(cachedDiscordConfig.discordClientSecret),
       lastfmUsername: cachedDiscordConfig.lastfmUsername,
     });
   });
 
   // Protected endpoint to update the globally active Discord & Music config
-  app.post("/api/discord-config", authLimiter, async (req, res) => {
-    const { username, password, discordId, discordClientId, discordClientSecret, lastfmUsername } = req.body;
+  app.post("/api/discord-config", ...authLimiter, async (req, res) => {
+    const {
+      username,
+      password,
+      discordId,
+      discordClientId,
+      discordClientSecret,
+      clearDiscordClientSecret,
+      lastfmUsername,
+    } = req.body;
 
     if (!verifyAdmin(username, password)) {
       return res.status(401).json({ error: "Unauthorized update attempt." });
     }
 
     try {
+      const nextSecret = clearDiscordClientSecret
+        ? ""
+        : (typeof discordClientSecret === "string" && discordClientSecret.trim() !== "")
+          ? discordClientSecret.trim()
+          : cachedDiscordConfig.discordClientSecret;
+
       const updatedConfig = {
         discordId: (discordId !== undefined
-          ? discordId
+          ? String(discordId)
           : (process.env.DEFAULT_DISCORD_ID || "1025531959736860714")
         ).trim(),
-        discordClientId: (discordClientId !== undefined ? discordClientId : "").trim(),
-        discordClientSecret: (discordClientSecret !== undefined ? discordClientSecret : "").trim(),
-        lastfmUsername: (lastfmUsername !== undefined ? lastfmUsername : "").trim(),
+        discordClientId: (discordClientId !== undefined ? String(discordClientId) : "").trim(),
+        discordClientSecret: nextSecret,
+        lastfmUsername: (lastfmUsername !== undefined ? String(lastfmUsername) : "").trim(),
       };
 
       // Update the memory cache for instant access without blocking disk queries
@@ -1073,6 +1218,7 @@ async function startServer() {
 
       res.json({
         success: true,
+        hasDiscordClientSecret: Boolean(updatedConfig.discordClientSecret),
         message: "Discord & Music configuration saved globally on server!",
       });
     } catch (err: any) {
@@ -1112,10 +1258,13 @@ async function startServer() {
       }
     });
   } else {
-    const distPath = path.join(process.cwd(), "dist");
+    const publicDistPath = path.join(process.cwd(), "dist", "public");
+    const distPath = fs.existsSync(publicDistPath)
+      ? publicDistPath
+      : path.join(process.cwd(), "dist");
     writeDebugLog(`Setting up Express static file serving from "${distPath}" (Production Mode)`);
-    app.use(express.static(distPath));
-
+    app.use(express.static(distPath, { dotfiles: "deny", index: false }));
+    
     // Support wildcard routing across standard Express engines
     const serveIndexHTML = (req: express.Request, res: express.Response) => {
       res.sendFile(path.join(distPath, "index.html"));

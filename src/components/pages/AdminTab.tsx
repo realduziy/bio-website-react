@@ -18,6 +18,8 @@ interface AdminTabProps {
   setTempDiscordClientId: (val: string) => void;
   tempDiscordClientSecret: string;
   setTempDiscordClientSecret: (val: string) => void;
+  hasDiscordClientSecret?: boolean;
+  setHasDiscordClientSecret?: (val: boolean) => void;
   tempLastfmUsername?: string;
   setTempLastfmUsername?: (val: string) => void;
   setDiscordId: (val: string) => void;
@@ -44,6 +46,8 @@ export default function AdminTab({
   setTempDiscordClientId,
   tempDiscordClientSecret,
   setTempDiscordClientSecret,
+  hasDiscordClientSecret = false,
+  setHasDiscordClientSecret,
   tempLastfmUsername = "",
   setTempLastfmUsername,
   setDiscordId,
@@ -70,10 +74,50 @@ export default function AdminTab({
   const [postIsPublished, setPostIsPublished] = useState(false);
   const [postStatus, setPostStatus] = useState("");
 
+  const fetchAdminConfig = async () => {
+    try {
+      const res = await fetch("/api/admin/discord-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: adminUsername,
+          password: adminPassword,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.discordId === "string" && data.discordId) {
+          setDiscordId(data.discordId);
+          setTempDiscordId(data.discordId);
+        }
+        if (typeof data.discordClientId === "string") {
+          setDiscordClientId(data.discordClientId);
+          setTempDiscordClientId(data.discordClientId);
+        }
+        if (typeof data.hasDiscordClientSecret === "boolean" && setHasDiscordClientSecret) {
+          setHasDiscordClientSecret(data.hasDiscordClientSecret);
+        }
+        if (typeof data.lastfmUsername === "string") {
+          if (setLastfmUsername) setLastfmUsername(data.lastfmUsername);
+          if (setTempLastfmUsername) setTempLastfmUsername(data.lastfmUsername);
+        }
+      }
+    } catch (err) {
+      console.error("Error fetching admin config:", err);
+    }
+  };
+
   const fetchPosts = async () => {
     setLoadingPosts(true);
     try {
-      const res = await fetch(`/api/posts?all=true&username=${encodeURIComponent(adminUsername)}&password=${encodeURIComponent(adminPassword)}`);
+      const res = await fetch("/api/admin/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: adminUsername,
+          password: adminPassword,
+        }),
+      });
       if (res.ok) {
         const data = await res.json();
         setPosts(data);
@@ -86,8 +130,11 @@ export default function AdminTab({
   };
 
   useEffect(() => {
-    if (isAdminAuthenticated && activeSubTab === "blog") {
-      fetchPosts();
+    if (isAdminAuthenticated) {
+      fetchAdminConfig();
+      if (activeSubTab === "blog") {
+        fetchPosts();
+      }
     }
   }, [isAdminAuthenticated, activeSubTab]);
 
@@ -174,10 +221,11 @@ export default function AdminTab({
       if (res.ok) {
         await fetchPosts();
       } else {
-        alert("Failed to delete post");
+        setPostStatus("Error: Failed to delete post.");
       }
     } catch (err) {
       console.error("Error deleting post:", err);
+      setPostStatus("Error: Failed to delete post.");
     }
   };
 
@@ -405,7 +453,11 @@ export default function AdminTab({
                       type="password"
                       value={tempDiscordClientSecret}
                       onChange={(e) => setTempDiscordClientSecret(e.target.value)}
-                      placeholder="Enter Discord Client Secret"
+                      placeholder={
+                        hasDiscordClientSecret
+                          ? "Configured (leave blank to keep existing)"
+                          : "Enter Discord Client Secret"
+                      }
                       className="w-full bg-white/[0.03] hover:bg-white/[0.05] border border-white/10 hover:border-white/20 focus:border-cyan-500/50 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none transition-all"
                     />
                   </div>

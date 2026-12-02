@@ -76,7 +76,7 @@ function SvgBrandIcon({
         const cleaned = text
           .replace(/<title>.*?<\/title>/, "")
           .replace(/<svg /, '<svg class="w-full h-full" fill="currentColor" ');
-
+        
         // Secure sanitization to completely eliminate XSS vectors
         const sanitized = DOMPurify.sanitize(cleaned, {
           USE_PROFILES: { svg: true },
@@ -251,6 +251,7 @@ export default function App() {
   const [tempDiscordClientSecret, setTempDiscordClientSecret] = useState("");
   const [lastfmUsername, setLastfmUsername] = useState("");
   const [tempLastfmUsername, setTempLastfmUsername] = useState("");
+  const [hasDiscordClientSecret, setHasDiscordClientSecret] = useState(false);
 
   const [discordStatus, setDiscordStatus] = useState<DiscordStatus | null>(null);
   const [isEditingDiscordId, setIsEditingDiscordId] = useState(false);
@@ -288,18 +289,6 @@ export default function App() {
             setDiscordId(localSavedId);
             setTempDiscordId(localSavedId);
           }
-        }
-        if (data.discordClientId) {
-          setDiscordClientId(data.discordClientId);
-          setTempDiscordClientId(data.discordClientId);
-        }
-        if (data.discordClientSecret) {
-          setDiscordClientSecret(data.discordClientSecret);
-          setTempDiscordClientSecret(data.discordClientSecret);
-        }
-        if (data.lastfmUsername) {
-          setLastfmUsername(data.lastfmUsername);
-          setTempLastfmUsername(data.lastfmUsername);
         }
       })
       .catch((err) => {
@@ -436,6 +425,12 @@ export default function App() {
         const errObj = await res.json().catch(() => ({}));
         throw new Error(errObj.error || "Failed to persist config on server.");
       }
+      const savedData = await res.json().catch(() => ({}));
+      if (typeof savedData.hasDiscordClientSecret === "boolean") {
+        setHasDiscordClientSecret(savedData.hasDiscordClientSecret);
+      }
+      setTempDiscordClientSecret("");
+      setDiscordClientSecret("");
       setSaveStatus("Saved globally & locally!");
       setTimeout(() => setSaveStatus(""), 4000);
     } catch (err: any) {
@@ -541,15 +536,19 @@ export default function App() {
     }
   }, [volume, isMuted]);
 
-  // Guarantee initial reset/paused state on page load
+  // Guarantee initial reset/paused state on page load without discarding pre-buffered frames at t=0
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.pause();
-      videoRef.current.currentTime = 0;
+      if (videoRef.current.currentTime > 0.05) {
+        videoRef.current.currentTime = 0;
+      }
     }
     if (audioRef.current) {
       audioRef.current.pause();
-      audioRef.current.currentTime = 0;
+      if (audioRef.current.currentTime > 0.05) {
+        audioRef.current.currentTime = 0;
+      }
     }
   }, []);
 
@@ -565,22 +564,29 @@ export default function App() {
       audioContextRef.current.resume();
     }
 
-    // Explicitly align timeline to 0 at start
-    if (videoRef.current) {
-      videoRef.current.currentTime = 0;
-      videoRef.current.muted = true;
-      videoRef.current.volume = 0;
+    const video = videoRef.current;
+    const audio = audioRef.current;
+
+    // Avoid redundant seeks at 0 so pre-buffered frames render immediately
+    if (video) {
+      if (video.currentTime > 0.05) {
+        video.currentTime = 0;
+      }
+      video.muted = true;
+      video.volume = 0;
     }
-    if (audioRef.current) {
-      audioRef.current.currentTime = 0;
-      audioRef.current.muted = isMuted;
-      audioRef.current.volume = volume;
+    if (audio) {
+      if (audio.currentTime > 0.05) {
+        audio.currentTime = 0;
+      }
+      audio.muted = isMuted;
+      audio.volume = volume;
     }
 
-    // Play both simultaneously with bulletproof error handling
+    // Start video first; if video already has frames buffered, start audio together, otherwise PerfectSync starts audio on `playing`
     try {
-      if (videoRef.current) {
-        const vPromise = videoRef.current.play();
+      if (video) {
+        const vPromise = video.play();
         if (vPromise !== undefined) {
           vPromise.catch((err) => {
             console.warn("PerfectSync: Video play on start blocked or caught:", err);
@@ -592,12 +598,20 @@ export default function App() {
     }
 
     try {
-      if (audioRef.current) {
-        const aPromise = audioRef.current.play();
+      if (audio) {
+        const aPromise = audio.play();
         if (aPromise !== undefined) {
-          aPromise.catch((err) => {
-            console.warn("PerfectSync: Audio play on start blocked or caught:", err);
-          });
+          aPromise
+            .then(() => {
+              // If video is still buffering on startup, pause audio until video fires `playing`
+              if (video && !isVideoError && video.readyState < 3) {
+                audio.pause();
+                audio.currentTime = video.currentTime;
+              }
+            })
+            .catch((err) => {
+              console.warn("PerfectSync: Audio play on start blocked or caught:", err);
+            });
         }
       }
     } catch (err) {
@@ -664,14 +678,17 @@ export default function App() {
 
     // Rule 1 & 4: Play/Pause state synchronization (Master drives Slave)
     const handlePlay = () => {
-      if (isPlaying) {
+      if (isPlaying && video.readyState >= 3) {
         audio.muted = isMuted;
         audio.volume = volume;
-        // Ensure starting alignment
-        audio.currentTime = video.currentTime;
-        audio.play().catch((err) => {
-          console.warn("PerfectSync: Audio play blocked or delayed until interaction: ", err);
-        });
+        if (Math.abs(audio.currentTime - video.currentTime) > 0.15) {
+          audio.currentTime = video.currentTime;
+        }
+        if (audio.paused) {
+          audio.play().catch((err) => {
+            console.warn("PerfectSync: Audio play blocked or delayed until interaction: ", err);
+          });
+        }
       }
     };
 
@@ -681,12 +698,12 @@ export default function App() {
 
     // Rule 2 & 3: Drift correction and buffering alignment
     const syncTimeTracker = () => {
-      if (!isPlaying || isSeekingSync) return;
+      if (!isPlaying || isSeekingSync || video.paused || video.readyState < 3) return;
       const vTime = video.currentTime;
       const aTime = audio.currentTime;
-
-      // If we've drifted by more than 0.1s, sync timelines immediately
-      if (Math.abs(aTime - vTime) > 0.1) {
+      
+      // If we've drifted by more than 0.15s, sync timelines immediately
+      if (Math.abs(aTime - vTime) > 0.15) {
         audio.currentTime = vTime;
       }
     };
@@ -699,12 +716,16 @@ export default function App() {
     const handlePlaying = () => {
       // Rule 3: Buffer catch-up - Snap the audio to video timestamp and resume play
       if (isPlaying) {
-        audio.currentTime = video.currentTime;
+        if (Math.abs(audio.currentTime - video.currentTime) > 0.15) {
+          audio.currentTime = video.currentTime;
+        }
         audio.muted = isMuted;
         audio.volume = volume;
-        audio.play().catch((err) => {
-          console.warn("PerfectSync: Audio play resumed with video: ", err);
-        });
+        if (audio.paused) {
+          audio.play().catch((err) => {
+            console.warn("PerfectSync: Audio play resumed with video: ", err);
+          });
+        }
       }
     };
 
@@ -1104,7 +1125,7 @@ export default function App() {
           loop
           playsInline
           muted={true}
-          preload="metadata"
+          preload="auto"
           aria-hidden="true"
           tabIndex={-1}
           onError={(e) => {
@@ -1123,6 +1144,7 @@ export default function App() {
           ref={audioRef}
           src="/assets/background_music.mp3"
           loop
+          preload="auto"
           muted={isMuted}
         />
 
@@ -1615,6 +1637,8 @@ export default function App() {
                   setTempDiscordClientId={setTempDiscordClientId}
                   tempDiscordClientSecret={tempDiscordClientSecret}
                   setTempDiscordClientSecret={setTempDiscordClientSecret}
+                  hasDiscordClientSecret={hasDiscordClientSecret}
+                  setHasDiscordClientSecret={setHasDiscordClientSecret}
                   tempLastfmUsername={tempLastfmUsername}
                   setTempLastfmUsername={setTempLastfmUsername}
                   setDiscordId={setDiscordId}

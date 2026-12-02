@@ -1,0 +1,10 @@
+=== SERVER INITIALIZATION DEBUG LOG (2026-12-02T19:47:33.300Z) ===
+[2026-12-02T19:47:33.303Z] NODE_ENV detected as: "production"
+[2026-12-02T19:47:33.305Z] Process CWD: "/app/applet"
+[2026-12-02T19:47:33.308Z] startServer() called. Configured PORT is 8088
+[2026-12-02T19:47:33.313Z] Checking assets directory path: /app/applet/assets
+[2026-12-02T19:47:33.314Z] Registering static path: /assets mapped to /app/applet/assets
+[2026-12-02T19:47:33.317Z] Preparing static routing / Vite middleware. NODE_ENV is: "production"
+[2026-12-02T19:47:33.317Z] Setting up Express static file serving from "/app/applet/dist/public" (Production Mode)
+[2026-12-02T19:47:33.317Z] Attempting to bind/listen Express app on port 8088...
+[2026-12-02T19:47:33.329Z] HTTP Server successfully listening on port 8088 at host 0.0.0.0!

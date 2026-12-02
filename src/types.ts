@@ -66,3 +66,4 @@ export interface BlogPost {
   createdAt: number;
   updatedAt: number;
 }
+
